@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CSEN 503 Chat</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1>CSEN 503 Chat</h1>
+    <div class="status-group">
+      <select id="protocolSelect" aria-label="Application-layer protocol">
+        <option value="ws">Protocol A: WS-JSON</option>
+        <option value="http">Protocol B: HTTP Long-Poll</option>
+      </select>
+      <span id="connStatus" class="badge offline">Offline</span>
+    </div>
+  </header>
+
+  <!-- Auth View (Member 3 + Member 4) -->
+  <section id="authSection" class="panel">
+    <h2>Sign In / Register</h2>
+    <input id="usernameInput" type="text" placeholder="Username (e.g., adam)" autocomplete="username" />
+    <input id="passwordInput" type="password" placeholder="Password" autocomplete="current-password" />
+    <div class="row">
+      <button id="loginBtn" type="button">Log In</button>
+      <button id="registerBtn" type="button" class="secondary">Register</button>
+    </div>
+    <p id="authFeedback" class="hint"></p>
+  </section>
+
+  <!-- Main Chat View (Member 3) -->
+  <main id="chatSection" class="chat-layout hidden">
+    <aside class="sidebar">
+      <h3>Direct Chats</h3>
+      <ul id="directChatList" class="chat-list"></ul>
+      <h3>Group Chats</h3>
+      <ul id="groupChatList" class="chat-list"></ul>
+    </aside>
+
+    <section class="conversation">
+      <div id="activeChatHeader" class="conv-header">Select a chat</div>
+      <div id="messageLog" class="messages"></div>
+      <form id="composerForm" class="composer">
+        <textarea id="messageInput" rows="2" placeholder="Type a message (supports Arabic, multiline, special chars)..."></textarea>
+        <button type="submit">Send</button>
+      </form>
+    </section>
+  </main>
+
+  <script src="network.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

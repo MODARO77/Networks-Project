@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CSEN 503 — Live Server Metrics Dashboard</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; }
+    h1 { font-size: 1.4rem; margin-bottom: 6px; }
+    .sub { color: #94a3b8; margin-bottom: 20px; font-size: 0.9rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 18px; }
+    .label { color: #94a3b8; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.6px; }
+    .value { font-size: 2.2rem; font-weight: 700; color: #38bdf8; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <h1>CSEN 503 — Server Real-Time Metrics</h1>
+  <p class="sub">Updates live via SSE without reloading the page.</p>
+
+  <div class="grid">
+    <div class="card"><div class="label">Active Connections</div><div id="activeConnections" class="value">0</div></div>
+    <div class="card"><div class="label">Throughput (msg / sec)</div><div id="msgPerSec" class="value">0</div></div>
+    <div class="card"><div class="label">Throughput (bytes / sec)</div><div id="bytesPerSec" class="value">0</div></div>
+    <div class="card"><div class="label">Average Latency (ms)</div><div id="avgLatencyMs" class="value">0</div></div>
+    <div class="card"><div class="label">Total Messages</div><div id="totalMessages" class="value">0</div></div>
+  </div>
+
+  <script>
+    const source = new EventSource('/api/metrics/stream');
+    source.onmessage = (event) => {
+      const m = JSON.parse(event.data);
+      document.getElementById('activeConnections').textContent = m.activeConnections;
+      document.getElementById('msgPerSec').textContent = m.msgPerSec;
+      document.getElementById('bytesPerSec').textContent = m.bytesPerSec;
+      document.getElementById('avgLatencyMs').textContent = m.avgLatencyMs;
+      document.getElementById('totalMessages').textContent = m.totalMessages;
+    };
+  </script>
+</body>
+</html>

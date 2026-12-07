@@ -1,0 +1,21 @@
+{
+  "name": "csen503-messaging-app",
+  "version": "0.1.0",
+  "description": "CSEN 503 Real-Time Client-Server Messaging System (Node.js + Mobile Web Client)",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "start:ws": "node server/index.js --protocol=ws",
+    "start:http": "node server/index.js --protocol=http",
+    "bench": "node benchmarks/runBenchmarks.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "express": "^4.21.2",
+    "qrcode-terminal": "^0.12.0",
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Local SQLite database files
+*.db
+*.db-wal
+*.db-shm
+data/
+
+# Environment & OS files
+.env
+.DS_Store
+Thumbs.db
+
+# Generated raw benchmark logs (keep scripts & summaries)
+benchmarks/results/*.csv
