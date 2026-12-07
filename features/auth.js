@@ -1,60 +1,164 @@
 /**
- * Feature 1: User Registration, Salted Password Hashing & Multi-Device History
- * Owner: Member 4 (Additional Features & QA Lead)
+ * Member 4, Feature 1: registration, password hashing, sessions, and history.
  *
- * Rubric checks (3 pts):
- * 1. Register + login work; wrong password rejected; passwords hashed with bcryptjs (never plaintext).
- * 2. Logging in as that user on a 2nd device retrieves full message history.
- * 3. Restarting the server loses zero accepted messages.
+ * REST authentication uses: Authorization: Bearer <session-token>.
+ * Session tokens are random, stored in SQLite, and expire after seven days.
  */
 
 const express = require('express');
 const bcrypt = require('bcryptjs');
+const { randomBytes } = require('node:crypto');
+const { getMessageHistory } = require('./database');
+
+const SESSION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]{1,24}$/;
+
+function issueSession(db, username) {
+  const token = randomBytes(32).toString('base64url');
+  const createdAt = Date.now();
+  const expiresAt = createdAt + SESSION_LIFETIME_MS;
+  db.prepare(
+    'INSERT INTO sessions (token, username, created_at, expires_at) VALUES (?, ?, ?, ?)'
+  ).run(token, username, createdAt, expiresAt);
+  return { token, expiresAt };
+}
+
+function extractToken(req) {
+  const authorization = req.get('authorization') || '';
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : null;
+}
+
+function getSessionUser(db, token) {
+  if (!token || typeof token !== 'string') return null;
+
+  const session = db.prepare(
+    'SELECT username, expires_at FROM sessions WHERE token = ?'
+  ).get(token);
+  if (!session) return null;
+
+  if (Number(session.expires_at) <= Date.now()) {
+    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    return null;
+  }
+
+  return session.username;
+}
+
+function requireAuth(db) {
+  return (req, res, next) => {
+    const username = getSessionUser(db, extractToken(req));
+    if (!username) {
+      return res.status(401).json({ ok: false, error: 'Authentication required or session expired' });
+    }
+    req.authUser = username;
+    return next();
+  };
+}
 
 function createAuthRouter({ db }) {
   const router = express.Router();
+  const authenticated = requireAuth(db);
 
-  // TODO (Member 4): Implement POST /api/register using bcrypt.hash(password, 10)
   router.post('/register', async (req, res) => {
-    const { username, password } = req.body || {};
-    if (!username || !password) {
-      return res.status(400).json({ ok: false, error: 'username and password required' });
+    const { username: rawUsername, password } = req.body || {};
+    const username = typeof rawUsername === 'string' ? rawUsername.trim() : '';
+
+    if (!USERNAME_PATTERN.test(username)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Username must be 1-24 characters and use only letters, numbers, dot, underscore, or hyphen',
+      });
     }
+    if (typeof password !== 'string' || password.length < 1 || password.length > 128) {
+      return res.status(400).json({ ok: false, error: 'Password must be 1-128 characters' });
+    }
+
     try {
+      const existing = db.prepare(
+        'SELECT username FROM users WHERE username = ? COLLATE NOCASE'
+      ).get(username);
+      if (existing) {
+        return res.status(409).json({ ok: false, error: 'Username already exists' });
+      }
+
       const passwordHash = await bcrypt.hash(password, 10);
-      const stmt = db.prepare(
+      db.prepare(
         'INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)'
-      );
-      stmt.run(username.trim(), passwordHash, Date.now());
-      return res.status(201).json({ ok: true, username: username.trim() });
-    } catch (err) {
-      return res.status(409).json({ ok: false, error: 'Username already exists' });
+      ).run(username, passwordHash, Date.now());
+
+      const session = issueSession(db, username);
+      return res.status(201).json({
+        ok: true,
+        username,
+        token: session.token,
+        expiresAt: session.expiresAt,
+      });
+    } catch (error) {
+      if (/UNIQUE constraint failed/i.test(String(error.message))) {
+        return res.status(409).json({ ok: false, error: 'Username already exists' });
+      }
+      console.error('Registration failed:', error);
+      return res.status(500).json({ ok: false, error: 'Could not register user' });
     }
   });
 
-  // TODO (Member 4): Implement POST /api/login using bcrypt.compare & issue session token
   router.post('/login', async (req, res) => {
-    const { username, password } = req.body || {};
-    if (!username || !password) {
+    const { username: rawUsername, password } = req.body || {};
+    const username = typeof rawUsername === 'string' ? rawUsername.trim() : '';
+    if (!username || typeof password !== 'string') {
       return res.status(400).json({ ok: false, error: 'username and password required' });
     }
-    const row = db.prepare('SELECT * FROM users WHERE username = ?').get(username.trim());
-    if (!row) {
-      return res.status(401).json({ ok: false, error: 'Invalid credentials' });
+
+    try {
+      const row = db.prepare(
+        'SELECT username, password_hash FROM users WHERE username = ? COLLATE NOCASE'
+      ).get(username);
+      if (!row || !(await bcrypt.compare(password, row.password_hash))) {
+        return res.status(401).json({ ok: false, error: 'Invalid credentials' });
+      }
+
+      const session = issueSession(db, row.username);
+      return res.json({
+        ok: true,
+        username: row.username,
+        token: session.token,
+        expiresAt: session.expiresAt,
+      });
+    } catch (error) {
+      console.error('Login failed:', error);
+      return res.status(500).json({ ok: false, error: 'Could not log in' });
     }
-    const valid = await bcrypt.compare(password, row.password_hash);
-    if (!valid) {
-      return res.status(401).json({ ok: false, error: 'Invalid credentials' });
-    }
-    return res.json({ ok: true, username: row.username, token: `sess-${row.username}` });
   });
 
-  // TODO (Member 4): Implement GET /api/history?user=<username> returning full 1-to-1 + group history
-  router.get('/history', (_req, res) => {
-    res.json({ ok: true, messages: [] });
+  router.post('/logout', authenticated, (req, res) => {
+    db.prepare('DELETE FROM sessions WHERE token = ?').run(extractToken(req));
+    return res.json({ ok: true });
+  });
+
+  router.get('/history', authenticated, (req, res) => {
+    const requestedUser = typeof req.query.user === 'string' ? req.query.user : req.authUser;
+    if (requestedUser.toLowerCase() !== req.authUser.toLowerCase()) {
+      return res.status(403).json({ ok: false, error: 'You can only access your own history' });
+    }
+
+    const since = Number(req.query.since || 0);
+    if (!Number.isSafeInteger(since) || since < 0) {
+      return res.status(400).json({ ok: false, error: 'since must be a non-negative integer' });
+    }
+
+    return res.json({
+      ok: true,
+      username: req.authUser,
+      messages: getMessageHistory(db, req.authUser, since),
+    });
   });
 
   return router;
 }
 
 module.exports = createAuthRouter;
+module.exports.issueSession = issueSession;
+module.exports.extractToken = extractToken;
+module.exports.getSessionUser = getSessionUser;
+module.exports.requireAuth = requireAuth;
