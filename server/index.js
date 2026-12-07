@@ -62,8 +62,20 @@ function startServer() {
       status: 'ok',
       protocolMode,
       activeConnections: connectionManager.getActiveCount(),
+      onlineUsers: connectionManager.getOnlineUsers(),
       uptimeSec: Math.floor(process.uptime()),
     });
+  });
+
+  // Registered & online user list so phones can pick who to chat with
+  app.get('/api/users', (_req, res) => {
+    const rows = db.prepare('SELECT username FROM users ORDER BY username ASC').all();
+    const onlineSet = new Set(connectionManager.getOnlineUsers());
+    const users = rows.map((r) => ({
+      username: r.username,
+      online: onlineSet.has(r.username),
+    }));
+    res.json({ ok: true, users });
   });
 
   // Live metrics stream endpoint for /dashboard.html (Member 3)
