@@ -1,41 +1,70 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CSEN 503 — Live Server Metrics Dashboard</title>
-  <style>
-    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; }
-    h1 { font-size: 1.4rem; margin-bottom: 6px; }
-    .sub { color: #94a3b8; margin-bottom: 20px; font-size: 0.9rem; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; }
-    .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 18px; }
-    .label { color: #94a3b8; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.6px; }
-    .value { font-size: 2.2rem; font-weight: 700; color: #38bdf8; margin-top: 6px; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server metrics</title>
+<style>
+  :root { --ink:#17252a; --mute:#5b6b70; --line:#d5dde0; --bg:#eef2f4; --card:#fff; --accent:#0f766e; --bad:#b42318; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--ink); font:16px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  header { display:flex; align-items:center; justify-content:space-between; margin-bottom:20px; }
+  h1 { font-size:22px; margin:0; }
+  #state { font-size:14px; padding:4px 10px; border-radius:999px; background:#fde7e4; color:var(--bad); }
+  #state.on { background:#d7f0ec; color:var(--accent); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:14px; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .tile b { display:block; font-size:38px; font-weight:650; font-variant-numeric:tabular-nums; }
+  .tile span { color:var(--mute); font-size:14px; }
+  .wide { margin-top:14px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  canvas { width:100%; height:120px; display:block; }
+  p.tot { margin:10px 0 0; color:var(--mute); font-size:14px; }
+</style>
 </head>
 <body>
-  <h1>CSEN 503 — Server Real-Time Metrics</h1>
-  <p class="sub">Updates live via SSE without reloading the page.</p>
-
-  <div class="grid">
-    <div class="card"><div class="label">Active Connections</div><div id="activeConnections" class="value">0</div></div>
-    <div class="card"><div class="label">Throughput (msg / sec)</div><div id="msgPerSec" class="value">0</div></div>
-    <div class="card"><div class="label">Throughput (bytes / sec)</div><div id="bytesPerSec" class="value">0</div></div>
-    <div class="card"><div class="label">Average Latency (ms)</div><div id="avgLatencyMs" class="value">0</div></div>
-    <div class="card"><div class="label">Total Messages</div><div id="totalMessages" class="value">0</div></div>
-  </div>
-
-  <script>
-    const source = new EventSource('/api/metrics/stream');
-    source.onmessage = (event) => {
-      const m = JSON.parse(event.data);
-      document.getElementById('activeConnections').textContent = m.activeConnections;
-      document.getElementById('msgPerSec').textContent = m.msgPerSec;
-      document.getElementById('bytesPerSec').textContent = m.bytesPerSec;
-      document.getElementById('avgLatencyMs').textContent = m.avgLatencyMs;
-      document.getElementById('totalMessages').textContent = m.totalMessages;
-    };
-  </script>
+<header><h1>Server metrics</h1><span id="state">Disconnected</span></header>
+<div class="grid">
+  <div class="tile"><b id="conn">–</b><span>Active connections</span></div>
+  <div class="tile"><b id="mps">–</b><span>Messages per second</span></div>
+  <div class="tile"><b id="bps">–</b><span>Bytes per second</span></div>
+  <div class="tile"><b id="lat">–</b><span>Average latency (ms)</span></div>
+</div>
+<div class="wide">
+  <span style="color:var(--mute);font-size:14px">Active connections, last 2 minutes</span>
+  <canvas id="chart" width="800" height="120"></canvas>
+  <p class="tot" id="tot"></p>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const hist = [];
+function draw() {
+  const c = $('chart'), g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  if (hist.length < 2) return;
+  const max = Math.max(4, ...hist);
+  g.strokeStyle = '#0f766e'; g.lineWidth = 2; g.beginPath();
+  hist.forEach((v, i) => {
+    const x = i / 119 * c.width, y = c.height - 8 - v / max * (c.height - 16);
+    i ? g.lineTo(x, y) : g.moveTo(x, y);
+  });
+  g.stroke();
+}
+function connect() {
+  const es = new EventSource('/api/metrics/stream');
+  es.onopen = () => { $('state').textContent = 'Live'; $('state').className = 'on'; };
+  es.onerror = () => { $('state').textContent = 'Disconnected'; $('state').className = ''; };
+  es.onmessage = e => {
+    const s = JSON.parse(e.data);
+    $('conn').textContent = s.activeConnections;
+    $('mps').textContent = s.msgsPerSec;
+    $('bps').textContent = s.bytesPerSec;
+    $('lat').textContent = s.avgLatencyMs == null ? '–' : s.avgLatencyMs;
+    $('tot').textContent = `Total: ${s.totalMsgs} messages, ${s.totalBytes} bytes`;
+    hist.push(s.activeConnections); if (hist.length > 120) hist.shift();
+    draw();
+  };
+}
+connect();
+</script>
 </body>
 </html>

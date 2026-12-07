@@ -1,102 +1,83 @@
-/**
- * Real-Time Server Metrics & Statistics Tracker
- * Owner: Member 3 (Client UI & Live Dashboard Lead)
- *
- * Tracks at least 3 live metrics for /dashboard.html (rubric requires 2+ updating live without reload):
- * 1. Active Connections
- * 2. Throughput (messages/sec and bytes/sec over a sliding 5-second window)
- * 3. Average Latency (ms)
- */
+// server/metrics.js  [Member 3]
+// Live server metrics: active connections, msgs/s, bytes/s, avg latency.
+// Pushes a snapshot to every open dashboard once per second over SSE.
+const WINDOW_MS = 5000;        // rate window for msgs/s and bytes/s
+const POLL_ALIVE_MS = 10000;   // an HTTP-poll user counts as connected if seen this recently
 
-class MetricsTracker {
+class Metrics {
   constructor() {
-    this.activeConnections = 0;
-    this.totalMessages = 0;
+    this.wsIds = new Set();      // users with an open WebSocket
+    this.pollSeen = new Map();   // user -> last poll timestamp (Protocol B)
+    this.events = [];            // {t, bytes} within the rate window
+    this.latencies = [];         // {t, ms}
+    this.totalMsgs = 0;
     this.totalBytes = 0;
-    this.recentEvents = []; // { ts, bytes, latencyMs }
-    this.sseClients = new Set();
-
-    // Broadcast metrics snapshot every 1 second to connected dashboard tabs
-    setInterval(() => this.broadcastSnapshot(), 1000).unref();
+    this.sse = new Set();
+    this.timer = setInterval(() => this.broadcast(), 1000);
+    if (this.timer.unref) this.timer.unref();
   }
 
-  setActiveConnections(count) {
-    this.activeConnections = count;
-    this.broadcastSnapshot();
-  }
+  // --- hooks called by connectionManager / protocols -----------------------
+  wsConnected(id)    { this.wsIds.add(id); }
+  wsDisconnected(id) { this.wsIds.delete(id); }
+  pollSeenNow(id)    { this.pollSeen.set(id, Date.now()); }   // call on every GET /api/poll
 
-  recordMessage({ bytes = 0, latencyMs = 0 }) {
+  // call once per accepted message (not for duplicates). bytes = raw frame/body size.
+  record({ bytes = 0, clientTs, serverTs = Date.now() } = {}) {
     const now = Date.now();
-    this.totalMessages += 1;
+    this.events.push({ t: now, bytes });
+    this.totalMsgs++;
     this.totalBytes += bytes;
-    this.recentEvents.push({ ts: now, bytes, latencyMs });
-    this.pruneOldEvents(now);
-    this.broadcastSnapshot();
+    if (clientTs) this.latencies.push({ t: now, ms: Math.max(0, serverTs - clientTs) });
+    if (this.latencies.length > 200) this.latencies.shift();
   }
 
-  pruneOldEvents(now) {
-    const cutoff = now - 5000;
-    while (this.recentEvents.length > 0 && this.recentEvents[0].ts < cutoff) {
-      this.recentEvents.shift();
-    }
-  }
-
-  getSnapshot() {
+  activeCount() {
     const now = Date.now();
-    this.pruneOldEvents(now);
-    const windowSec = 5;
-    const msgPerSec = Number((this.recentEvents.length / windowSec).toFixed(2));
-    const bytesInWindow = this.recentEvents.reduce((sum, e) => sum + e.bytes, 0);
-    const bytesPerSec = Math.round(bytesInWindow / windowSec);
-    const avgLatencyMs =
-      this.recentEvents.length > 0
-        ? Number(
-            (
-              this.recentEvents.reduce((sum, e) => sum + e.latencyMs, 0) /
-              this.recentEvents.length
-            ).toFixed(1)
-          )
-        : 0;
+    const ids = new Set(this.wsIds);
+    for (const [id, t] of this.pollSeen) {
+      if (now - t <= POLL_ALIVE_MS) ids.add(id); else this.pollSeen.delete(id);
+    }
+    return ids.size;
+  }
 
+  snapshot() {
+    const now = Date.now();
+    this.events = this.events.filter(e => now - e.t <= WINDOW_MS);
+    const recent = this.latencies.filter(l => now - l.t <= 60000);
+    const sec = WINDOW_MS / 1000;
     return {
-      ts: now,
-      activeConnections: this.activeConnections,
-      totalMessages: this.totalMessages,
+      t: now,
+      activeConnections: this.activeCount(),
+      msgsPerSec: +(this.events.length / sec).toFixed(2),
+      bytesPerSec: Math.round(this.events.reduce((s, e) => s + e.bytes, 0) / sec),
+      avgLatencyMs: recent.length ? Math.round(recent.reduce((s, l) => s + l.ms, 0) / recent.length) : null,
+      totalMsgs: this.totalMsgs,
       totalBytes: this.totalBytes,
-      msgPerSec,
-      bytesPerSec,
-      avgLatencyMs,
     };
   }
 
-  /**
-   * Server-Sent Events (SSE) stream for client/dashboard.html (live updates without reload).
-   */
-  handleSseStream(req, res) {
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders?.();
-
-    this.sseClients.add(res);
-    res.write(`data: ${JSON.stringify(this.getSnapshot())}\n\n`);
-
-    req.on('close', () => {
-      this.sseClients.delete(res);
+  // --- HTTP ---------------------------------------------------------------
+  // app.get('/api/metrics/stream', metrics.sseHandler)
+  sseHandler = (req, res) => {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
     });
-  }
+    res.write(`data: ${JSON.stringify(this.snapshot())}\n\n`);
+    this.sse.add(res);
+    req.on('close', () => this.sse.delete(res));
+  };
 
-  broadcastSnapshot() {
-    if (this.sseClients.size === 0) return;
-    const data = `data: ${JSON.stringify(this.getSnapshot())}\n\n`;
-    for (const res of this.sseClients) {
-      try {
-        res.write(data);
-      } catch (_err) {
-        this.sseClients.delete(res);
-      }
-    }
+  // app.get('/api/metrics', metrics.jsonHandler)  (handy for benchmarks)
+  jsonHandler = (req, res) => res.json(this.snapshot());
+
+  broadcast() {
+    if (!this.sse.size) return;
+    const payload = `data: ${JSON.stringify(this.snapshot())}\n\n`;
+    for (const res of this.sse) res.write(payload);
   }
 }
 
-module.exports = MetricsTracker;
+module.exports = new Metrics();
