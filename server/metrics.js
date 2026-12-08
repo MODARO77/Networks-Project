@@ -2,100 +2,124 @@
  * Real-Time Server Metrics & Statistics Tracker
  * Owner: Member 3 (Client UI & Live Dashboard Lead)
  *
- * Tracks at least 3 live metrics for /dashboard.html (rubric requires 2+ updating live without reload):
- * 1. Active Connections
- * 2. Throughput (messages/sec and bytes/sec over a sliding 5-second window)
- * 3. Average Latency (ms)
+ * Compatibility contract used by the current server modules:
+ * - server/index.js constructs this module with `new MetricsTracker()` and
+ *   calls `handleSseStream(req, res)`.
+ * - server/connectionManager.js calls `setActiveConnections(count)`.
+ * - server/messageRouter.js calls `recordMessage({ bytes, latencyMs })`.
+ *
+ * Dashboard payload fields are kept aligned with client/dashboard.html:
+ * activeConnections, msgsPerSec, bytesPerSec, avgLatencyMs, totalMsgs,
+ * and totalBytes.
  */
+
+const WINDOW_MS = 5000;
+const BROADCAST_INTERVAL_MS = 1000;
 
 class MetricsTracker {
   constructor() {
     this.activeConnections = 0;
-    this.totalMessages = 0;
+    this.totalMsgs = 0;
     this.totalBytes = 0;
-    this.recentEvents = []; // { ts, bytes, latencyMs }
+    this.events = []; // { timestamp, bytes, latencyMs }
     this.sseClients = new Set();
 
-    // Broadcast metrics snapshot every 1 second to connected dashboard tabs
-    setInterval(() => this.broadcastSnapshot(), 1000).unref();
+    this.timer = setInterval(() => this.broadcastSnapshot(), BROADCAST_INTERVAL_MS);
+    this.timer.unref?.();
   }
 
+  /** Called by ConnectionManager whenever its active count changes. */
   setActiveConnections(count) {
-    this.activeConnections = count;
+    const parsed = Number(count);
+    if (!Number.isFinite(parsed) || parsed < 0) return;
+
+    this.activeConnections = parsed;
     this.broadcastSnapshot();
   }
 
-  recordMessage({ bytes = 0, latencyMs = 0 }) {
-    const now = Date.now();
-    this.totalMessages += 1;
-    this.totalBytes += bytes;
-    this.recentEvents.push({ ts: now, bytes, latencyMs });
-    this.pruneOldEvents(now);
+  /** Called once for each accepted, non-duplicate message. */
+  recordMessage({ bytes = 0, latencyMs = 0 } = {}) {
+    const safeBytes = Number.isFinite(Number(bytes)) ? Math.max(0, Number(bytes)) : 0;
+    const safeLatency = Number.isFinite(Number(latencyMs))
+      ? Math.max(0, Number(latencyMs))
+      : 0;
+
+    this.totalMsgs += 1;
+    this.totalBytes += safeBytes;
+    this.events.push({
+      timestamp: Date.now(),
+      bytes: safeBytes,
+      latencyMs: safeLatency,
+    });
+
+    this.pruneOldEvents();
     this.broadcastSnapshot();
   }
 
-  pruneOldEvents(now) {
-    const cutoff = now - 5000;
-    while (this.recentEvents.length > 0 && this.recentEvents[0].ts < cutoff) {
-      this.recentEvents.shift();
-    }
+  pruneOldEvents(now = Date.now()) {
+    const cutoff = now - WINDOW_MS;
+    this.events = this.events.filter((event) => event.timestamp >= cutoff);
   }
 
   getSnapshot() {
     const now = Date.now();
     this.pruneOldEvents(now);
-    const windowSec = 5;
-    const msgPerSec = Number((this.recentEvents.length / windowSec).toFixed(2));
-    const bytesInWindow = this.recentEvents.reduce((sum, e) => sum + e.bytes, 0);
-    const bytesPerSec = Math.round(bytesInWindow / windowSec);
-    const avgLatencyMs =
-      this.recentEvents.length > 0
-        ? Number(
-            (
-              this.recentEvents.reduce((sum, e) => sum + e.latencyMs, 0) /
-              this.recentEvents.length
-            ).toFixed(1)
-          )
-        : 0;
+
+    const windowSeconds = WINDOW_MS / 1000;
+    const bytesInWindow = this.events.reduce((sum, event) => sum + event.bytes, 0);
+    const averageLatency = this.events.length
+      ? this.events.reduce((sum, event) => sum + event.latencyMs, 0) / this.events.length
+      : null;
 
     return {
-      ts: now,
+      timestamp: now,
       activeConnections: this.activeConnections,
-      totalMessages: this.totalMessages,
+      msgsPerSec: Number((this.events.length / windowSeconds).toFixed(2)),
+      bytesPerSec: Math.round(bytesInWindow / windowSeconds),
+      avgLatencyMs: averageLatency === null ? null : Math.round(averageLatency),
+      totalMsgs: this.totalMsgs,
       totalBytes: this.totalBytes,
-      msgPerSec,
-      bytesPerSec,
-      avgLatencyMs,
     };
   }
 
-  /**
-   * Server-Sent Events (SSE) stream for client/dashboard.html (live updates without reload).
-   */
+  /** Server-Sent Events endpoint consumed by server/index.js and dashboard.html. */
   handleSseStream(req, res) {
+    res.statusCode = 200;
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
 
-    this.sseClients.add(res);
     res.write(`data: ${JSON.stringify(this.getSnapshot())}\n\n`);
+    this.sseClients.add(res);
 
-    req.on('close', () => {
-      this.sseClients.delete(res);
-    });
+    const cleanup = () => this.sseClients.delete(res);
+    req.on('close', cleanup);
+    res.on('close', cleanup);
+    res.on('error', cleanup);
   }
 
   broadcastSnapshot() {
     if (this.sseClients.size === 0) return;
-    const data = `data: ${JSON.stringify(this.getSnapshot())}\n\n`;
+
+    const payload = `data: ${JSON.stringify(this.getSnapshot())}\n\n`;
     for (const res of this.sseClients) {
       try {
-        res.write(data);
-      } catch (_err) {
+        if (res.destroyed || res.writableEnded) {
+          this.sseClients.delete(res);
+          continue;
+        }
+        res.write(payload);
+      } catch (_error) {
         this.sseClients.delete(res);
       }
     }
+  }
+
+  /** Stops the background timer; useful for tests and graceful shutdown. */
+  shutdown() {
+    if (this.timer) clearInterval(this.timer);
+    this.sseClients.clear();
   }
 }
 
