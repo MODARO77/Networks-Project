@@ -61,7 +61,7 @@ class MetricsTracker {
     this.events = this.events.filter((event) => event.timestamp >= cutoff);
   }
 
-  snapshot() {
+  getSnapshot() {
     const now = Date.now();
     this.pruneOldEvents(now);
 
@@ -123,4 +123,4 @@ class MetricsTracker {
   }
 }
 
-module.exports = new Metrics();
+module.exports = MetricsTracker;
