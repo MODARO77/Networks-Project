@@ -41,6 +41,10 @@ class MessageRouter {
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
 
+    this.stmtFindUser = this.db.prepare(
+      'SELECT username FROM users WHERE username = ? COLLATE NOCASE'
+    );
+
     this.stmtGetGroupMembers = this.db.prepare(
       'SELECT username FROM group_members WHERE group_id = ?'
     );
@@ -50,10 +54,10 @@ class MessageRouter {
       FROM messages
       WHERE seq > ?
         AND (
-          (chat_type = 'direct' AND (sender = ? OR target = ?))
+          (chat_type = 'direct' AND (sender = ? COLLATE NOCASE OR target = ? COLLATE NOCASE))
           OR
           (chat_type = 'group' AND target IN (
-            SELECT group_id FROM group_members WHERE username = ?
+            SELECT group_id FROM group_members WHERE username = ? COLLATE NOCASE
           ))
         )
       ORDER BY seq ASC
@@ -96,39 +100,65 @@ class MessageRouter {
       };
     }
 
-    // 2. For group chats, verify sender is actually a member of the target group
+    // 1b. Resolve canonical username casing so direct chats and SQLite foreign keys stay consistent
+    const senderRow = this.stmtFindUser.get(msg.from.trim());
+    if (!senderRow) {
+      return { ok: false, error: `Unknown sender "${msg.from}"` };
+    }
+    const sender = senderRow.username;
+
+    let target = msg.to.trim();
     let groupRecipients = null;
-    if (msg.chatType === 'group') {
-      const rows = this.stmtGetGroupMembers.all(msg.to);
+
+    // 2. Verify recipient or group membership before persisting
+    if (msg.chatType === 'direct') {
+      const targetRow = this.stmtFindUser.get(target);
+      if (targetRow) {
+        target = targetRow.username;
+      }
+    } else {
+      const rows = this.stmtGetGroupMembers.all(target);
       if (rows.length === 0) {
-        return { ok: false, error: `Group "${msg.to}" does not exist or has no members` };
+        return { ok: false, error: `Group "${target}" does not exist or has no members` };
       }
       groupRecipients = rows.map((r) => r.username);
-      if (!groupRecipients.includes(msg.from)) {
-        return { ok: false, error: `User "${msg.from}" is not a member of group "${msg.to}"` };
+      if (!groupRecipients.some((u) => u.toLowerCase() === sender.toLowerCase())) {
+        return { ok: false, error: `User "${sender}" is not a member of group "${target}"` };
       }
     }
 
     // 3. Persist message to SQLite (guarantees durability + atomic monotonic seq number)
     const serverTs = Date.now();
     const clientTs = Number(msg.clientTs) || serverTs;
-    const insertResult = this.stmtInsertMessage.run(
-      msg.msgId,
-      msg.chatType,
-      msg.from,
-      msg.to,
-      msg.body,
-      clientTs,
-      serverTs
-    );
+    let insertResult;
+    try {
+      insertResult = this.stmtInsertMessage.run(
+        msg.msgId,
+        msg.chatType,
+        sender,
+        target,
+        msg.body,
+        clientTs,
+        serverTs
+      );
+    } catch (err) {
+      // Handle race-condition duplicate msgId or DB constraint error without crashing the server
+      if (/UNIQUE constraint failed/i.test(String(err.message))) {
+        const raceRow = this.stmtFindByMsgId.get(msg.msgId);
+        if (raceRow) {
+          return { ok: true, duplicate: true, message: this._rowToEnvelope(raceRow) };
+        }
+      }
+      return { ok: false, error: `Could not persist message: ${err.message}` };
+    }
 
     const accepted = createEnvelope({
       type: msg.chatType === 'group' ? MESSAGE_TYPES.GROUP_MSG : MESSAGE_TYPES.MSG,
       msgId: msg.msgId,
       seq: Number(insertResult.lastInsertRowid),
       chatType: msg.chatType,
-      from: msg.from,
-      to: msg.to,
+      from: sender,
+      to: target,
       body: msg.body,
       clientTs,
       serverTs,
