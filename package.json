@@ -7,6 +7,7 @@
     "start": "node server/index.js",
     "start:ws": "node server/index.js --protocol=ws",
     "start:http": "node server/index.js --protocol=http",
+    "test": "node tests/reliability.test.js",
     "bench": "node benchmarks/runBenchmarks.js"
   },
   "dependencies": {
