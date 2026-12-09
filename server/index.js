@@ -50,8 +50,8 @@ function startServer() {
   app.use(express.json({ limit: '1mb' }));
   app.use(express.static(path.join(__dirname, '..', 'client')));
 
-  // Initialize shared modules
-  const db = initDatabase();
+  // Initialize shared modules (DB_PATH allows isolated databases during automated tests)
+  const db = initDatabase(process.env.DB_PATH || undefined);
   const metrics = new MetricsTracker();
   const connectionManager = new ConnectionManager({ metrics });
   const messageRouter = new MessageRouter({ db, connectionManager, metrics });
@@ -90,10 +90,37 @@ function startServer() {
     mode: protocolMode,
     app,
     server,
+    db,
     connectionManager,
     messageRouter,
     metrics,
   });
+
+  // Graceful shutdown: stop timers, close sockets, and flush SQLite cleanly on Ctrl+C / restart
+  let shuttingDown = false;
+  function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`\n[Server] Received ${signal}. Shutting down gracefully...`);
+    connectionManager.shutdown();
+    server.close(() => {
+      try {
+        db.close();
+      } catch (_err) {
+        // Ignore if already closed
+      }
+      console.log('[Server] Database closed cleanly. Goodbye.');
+      process.exit(0);
+    });
+    // Force exit if keep-alive connections linger past 2s
+    setTimeout(() => {
+      try { db.close(); } catch (_err) {}
+      process.exit(0);
+    }, 2000).unref();
+  }
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
 
   server.listen(PORT, HOST, () => {
     const lanIp = getLocalIpAddress();
@@ -109,6 +136,12 @@ function startServer() {
     console.log('Scan QR code on phones to join:');
     qrcode.generate(phoneUrl, { small: true });
   });
+
+  return { app, server, db, connectionManager, messageRouter, metrics };
 }
 
-startServer();
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = { startServer };
