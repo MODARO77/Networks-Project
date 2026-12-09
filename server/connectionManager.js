@@ -19,6 +19,7 @@
 
 const HEARTBEAT_INTERVAL_MS = 3000; // Ping every 3s -> dead sockets removed in 3–6s (<10s rule)
 const HTTP_SESSION_TTL_MS = 8000;   // Drop idle/offline HTTP-poll clients within 8s (<10s rule)
+const PING_FRAME = JSON.stringify({ type: 'PING' });
 
 class ConnectionManager {
   constructor({ metrics }) {
@@ -53,23 +54,38 @@ class ConnectionManager {
     ws.username = username;
     this.wsClients.get(username).add(ws);
     this._syncMetrics();
+    console.log(`[ConnectionManager] + Connected: ${username} (active: ${this.getActiveCount()})`);
+  }
+
+  /**
+   * Mark a WebSocket alive after receiving either a native WS pong or JSON PONG frame.
+   */
+  markAlive(ws) {
+    if (ws) ws.isAlive = true;
   }
 
   /**
    * Gracefully remove a closed or timed-out WebSocket without affecting other clients.
    */
-  removeClient(username, ws) {
+  removeClient(username, ws, reason = 'closed') {
     const sockets = this.wsClients.get(username);
     if (!sockets) return;
-    sockets.delete(ws);
+    const removed = sockets.delete(ws);
     if (sockets.size === 0) {
       this.wsClients.delete(username);
     }
-    this._syncMetrics();
+    if (removed) {
+      this._syncMetrics();
+      console.log(
+        `[ConnectionManager] - Disconnected: ${username} (${reason}, active: ${this.getActiveCount()})`
+      );
+    }
   }
 
   /**
    * Start 3-second ping/pong heartbeat loop on the WebSocketServer.
+   * Sends both a native WS ping frame (for dead-TCP detection) and a JSON PING frame
+   * (so browser clients' 8-second silence watchdog stays alive when idle).
    * Detects silent drops (e.g. airplane mode) in 3–6 seconds without blocking other clients.
    */
   startHeartbeat(wss) {
@@ -80,7 +96,7 @@ class ConnectionManager {
         if (ws.isAlive === false) {
           // Missed previous pong -> connection is dead (e.g., airplane mode)
           if (ws.username) {
-            this.removeClient(ws.username, ws);
+            this.removeClient(ws.username, ws, 'heartbeat timeout');
           }
           try {
             ws.terminate();
@@ -93,9 +109,12 @@ class ConnectionManager {
         ws.isAlive = false;
         try {
           ws.ping();
+          if (ws.readyState === 1) {
+            ws.send(PING_FRAME);
+          }
         } catch (_err) {
           if (ws.username) {
-            this.removeClient(ws.username, ws);
+            this.removeClient(ws.username, ws, 'ping send error');
           }
           try {
             ws.terminate();
