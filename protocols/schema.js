@@ -18,6 +18,8 @@ const MESSAGE_TYPES = Object.freeze({
   ERROR: 'ERROR',
 });
 
+const MAX_BODY_LENGTH = 4000;
+
 /**
  * Create a standardized message envelope.
  */
@@ -61,8 +63,8 @@ function decodeMessage(raw) {
   try {
     const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw);
     const parsed = JSON.parse(text);
-    if (!parsed || typeof parsed !== 'object' || !parsed.type) {
-      return { ok: false, error: 'Missing required "type" field' };
+    if (!parsed || !Object.values(MESSAGE_TYPES).includes(parsed.type)) {
+      return { ok: false, error: 'Missing or unknown "type" field' };
     }
     return { ok: true, data: parsed, bytes: Buffer.byteLength(text, 'utf8') };
   } catch (err) {
@@ -83,8 +85,11 @@ function validateChatMessage(msg) {
   if (!msg.to || typeof msg.to !== 'string') {
     return 'Missing or invalid recipient/group (to)';
   }
-  if (typeof msg.body !== 'string') {
-    return 'Message body must be a string';
+  if (typeof msg.body !== 'string' || msg.body.length === 0) {
+    return 'Message body must be a non-empty string';
+  }
+  if (msg.body.length > MAX_BODY_LENGTH) {
+    return `Message body is longer than ${MAX_BODY_LENGTH} characters`;
   }
   if (msg.chatType !== 'direct' && msg.chatType !== 'group') {
     return 'chatType must be "direct" or "group"';
@@ -94,6 +99,7 @@ function validateChatMessage(msg) {
 
 module.exports = {
   MESSAGE_TYPES,
+  MAX_BODY_LENGTH,
   createEnvelope,
   encodeMessage,
   decodeMessage,
