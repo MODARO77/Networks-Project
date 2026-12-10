@@ -10,14 +10,20 @@
 
 const { attachWsJsonProtocol } = require('./wsJsonProtocol');
 const { attachHttpPollProtocol } = require('./httpPollProtocol');
+const { getSessionUser } = require('../features/auth');
 
-function attachProtocols({ mode = 'both', app, server, connectionManager, messageRouter, metrics }) {
-  if (mode === 'both' || mode === 'ws') {
-    attachWsJsonProtocol({ server, connectionManager, messageRouter, metrics });
+const MODES = ['both', 'ws', 'http'];
+
+function attachProtocols({ mode = 'both', app, server, db, connectionManager, messageRouter }) {
+  if (!MODES.includes(mode)) {
+    throw new Error(`Unknown protocol mode "${mode}". Use one of: ${MODES.join(', ')}`);
   }
-  if (mode === 'both' || mode === 'http') {
-    attachHttpPollProtocol({ app, connectionManager, messageRouter, metrics });
-  }
+  // Both protocols accept only the session token issued at login.
+  const authenticate = (token) => getSessionUser(db, token);
+  const shared = { authenticate, connectionManager, messageRouter };
+
+  if (mode !== 'http') attachWsJsonProtocol({ server, ...shared });
+  if (mode !== 'ws') attachHttpPollProtocol({ app, ...shared });
 }
 
 module.exports = { attachProtocols };
