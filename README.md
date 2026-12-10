@@ -41,8 +41,13 @@ One laptop runs the Node.js server while all 4 team members' phones connect thro
 │   ├── app.js              # Separate chat logs per user/group & client dedup
 │   └── dashboard.html      # Live server metrics dashboard (no reload required)
 ├── benchmarks/             # [Member 2] Performance evaluation scripts
-│   └── runBenchmarks.js    # Automated latency/throughput/protocol comparison tests
-└── docs/                   # [All / Member 4] Final 3-page PDF design & perf report
+│   └── runBenchmarks.js    # Automated latency, wire-byte & scalability benchmarks
+├── tests/                  # Automated unit & integration test suites (29 tests)
+│   ├── reliability.test.js     # [Member 1] Offline sync, dedup, isolation & restart tests
+│   ├── schema.test.js          # [Member 2] Message framing & special-character tests
+│   ├── member4.core.test.js    # [Member 4] SQLite storage, groups & persistence tests
+│   └── member4.routes.test.js  # [Member 4] Auth, bcrypt hashing, sessions & group API tests
+└── docs/                   # [All] Final 3-page PDF design & performance report
     └── CSEN503_Design_Report.pdf
 ```
 
@@ -70,6 +75,21 @@ npm run start:http    # Protocol B: HTTP REST + Long Polling only
 ### Connect Devices
 * **Phones:** Open the `http://<laptop-ip>:3000` URL printed in the terminal (or scan the QR code).
 * **Server Metrics Dashboard (Laptop):** Open `http://localhost:3000/dashboard.html`.
+
+### Run Automated Tests & Benchmarks
+```bash
+# Run all 4 test suites (29 tests total)
+npm test
+node tests/schema.test.js
+node tests/member4.core.test.js
+node tests/member4.routes.test.js
+
+# Run the 3-metric performance benchmark suite
+npm run bench
+```
+
+### Design & Performance Report
+* Full 3-page report: [docs/CSEN503_Design_Report.pdf](docs/CSEN503_Design_Report.pdf)
 
 ---
 
