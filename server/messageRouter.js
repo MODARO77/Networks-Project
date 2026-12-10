@@ -49,6 +49,10 @@ class MessageRouter {
       'SELECT username FROM group_members WHERE group_id = ?'
     );
 
+    this.stmtGetGroupName = this.db.prepare(
+      'SELECT name FROM groups WHERE id = ?'
+    );
+
     this.stmtGetMissedMessages = this.db.prepare(`
       SELECT seq, msg_id, chat_type, sender, target, body, client_ts, server_ts
       FROM messages
@@ -68,6 +72,8 @@ class MessageRouter {
    * Convert a SQLite row back into the standard shared JSON message envelope.
    */
   _rowToEnvelope(row) {
+    const groupName =
+      row.chat_type === 'group' ? this.stmtGetGroupName.get(row.target)?.name : undefined;
     return createEnvelope({
       type: row.chat_type === 'group' ? MESSAGE_TYPES.GROUP_MSG : MESSAGE_TYPES.MSG,
       msgId: row.msg_id,
@@ -78,6 +84,7 @@ class MessageRouter {
       body: row.body,
       clientTs: Number(row.client_ts),
       serverTs: Number(row.server_ts),
+      extra: groupName ? { groupName } : {},
     });
   }
 
@@ -152,6 +159,9 @@ class MessageRouter {
       return { ok: false, error: `Could not persist message: ${err.message}` };
     }
 
+    const groupName =
+      msg.chatType === 'group' ? this.stmtGetGroupName.get(target)?.name : undefined;
+
     const accepted = createEnvelope({
       type: msg.chatType === 'group' ? MESSAGE_TYPES.GROUP_MSG : MESSAGE_TYPES.MSG,
       msgId: msg.msgId,
@@ -162,6 +172,7 @@ class MessageRouter {
       body: msg.body,
       clientTs,
       serverTs,
+      extra: groupName ? { groupName } : {},
     });
 
     // 4. Update live server metrics (throughput + latency)

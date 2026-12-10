@@ -22,21 +22,22 @@
   }
   const time = (m) => m.serverTs || m.clientTs || 0;
 
-  function addMessage(m, status) {
+  function addMessage(m, status, silent = false) {
     const dup = S.byId.get(m.msgId);               // dedup: same msgId is never shown twice
     if (dup) {
       if (m.seq != null) dup.seq = m.seq;
       if (m.serverTs) dup.serverTs = m.serverTs;
+      if (m.groupName) getChat(keyOf(dup), m.groupName);
       if (status) dup.status = status;
       else if (dup.status === 'pending' && m.seq != null) dup.status = 'sent';
       return render();
     }
     const x = { ...m, status: status || (m.from === S.me ? 'sent' : 'recv') };
     S.byId.set(x.msgId, x);
-    const c = getChat(keyOf(x));
+    const c = getChat(keyOf(x), x.groupName);
     c.msgs.push(x);
     c.msgs.sort((a, b) => time(a) - time(b));
-    if (x.from !== S.me && S.current !== c.key) c.unread++;
+    if (!silent && x.from !== S.me && S.current !== c.key) c.unread++;
     render();
   }
 
@@ -153,8 +154,8 @@
   }
 
   async function loadHistory() {
-    try { (await api('/api/history')).messages.forEach(m => addMessage(m)); } catch {}
     try { (await api('/api/groups')).groups.forEach(g => getChat('g:' + g.id, g.name)); } catch {}
+    try { (await api('/api/history')).messages.forEach(m => addMessage(m, null, true)); } catch {}
     render();
   }
 
