@@ -3,7 +3,7 @@
 //   Protocol A: WebSocket + JSON frames   (mode 'ws')
 //   Protocol B: HTTP POST + long-polling  (mode 'http')
 //
-// Reliability design (oral-defense summary):
+// Reliability design:
 //  - Every message has a client-generated msgId. It stays in `outbox` until the
 //    server ACKs it, and the whole outbox is resent after every reconnect.
 //    The server dedups on msgId, so retries never create duplicates.

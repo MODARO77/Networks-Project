@@ -2,23 +2,15 @@
  * Connection Manager & Graceful Disconnect Detector
  * Owner: Member 1 (Core Server, Connections & Reliability Lead)
  *
- * Rubric items handled here:
- * - All clients successfully connect to the server (1 pt)
- * - Support for simultaneous multiple client connections (1 pt)
- * - Server gracefully handles closed sockets without disrupting others,
- *   updating active-connection count in < 10 seconds (1 pt)
- *
- * Design notes (for Oral Defense):
- * - Uses Map<username, Set<ws>> so one user can log in from multiple devices at once.
- * - Runs a 3-second WebSocket ping/pong heartbeat: if a phone goes into airplane mode
- *   or closes its tab abruptly, the missed pong causes terminate() on the next tick (~3–6s),
- *   dropping the active-connection count well under the 10-second rubric limit.
- * - Also tracks HTTP Long-Polling clients (Protocol B) with an 8-second staleness window
- *   so live active-connection metrics stay accurate in both protocols.
+ * - Tracks simultaneous WebSocket and HTTP Long-Poll connections per user
+ *   (supports multi-device login via Map<username, Set<ws>>).
+ * - Runs a 3-second WebSocket heartbeat (native ping + JSON PING) so dead
+ *   sockets (e.g., airplane mode or closed tabs) are removed in 3-6 seconds.
+ * - Expires idle HTTP Long-Poll sessions after 8 seconds with no open poll.
  */
 
-const HEARTBEAT_INTERVAL_MS = 3000; // Ping every 3s -> dead sockets removed in 3–6s (<10s rule)
-const HTTP_SESSION_TTL_MS = 8000;   // Drop idle/offline HTTP-poll clients within 8s (<10s rule)
+const HEARTBEAT_INTERVAL_MS = 3000; // Ping every 3s -> dead sockets removed in 3-6s
+const HTTP_SESSION_TTL_MS = 8000;   // Drop idle/offline HTTP-poll clients within 8s
 const PING_FRAME = JSON.stringify({ type: 'PING' });
 
 class ConnectionManager {

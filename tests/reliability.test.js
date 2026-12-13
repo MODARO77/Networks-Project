@@ -3,7 +3,7 @@
  * Owner: Member 1 (Core Server, Connections & Reliability Lead)
  *
  * Run with: npm test
- * Verifies the core CSEN 503 rubric guarantees in isolation using a temporary SQLite DB:
+ * Verifies core messaging reliability guarantees in isolation using a temporary SQLite DB:
  *  1. Simultaneous multiple client connections & non-blocking silent clients
  *  2. Special-character UTF-8 JSON encapsulation (Arabic, quotes, {}, |, \, \n, \t, multiline)
  *  3. Bi-directional 1-to-1 privacy isolation

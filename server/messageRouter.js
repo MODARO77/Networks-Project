@@ -2,20 +2,12 @@
  * Message Router, Deduplication & Offline Synchronization Engine
  * Owner: Member 1 (Core Server, Connections & Reliability Lead)
  *
- * Rubric items handled here:
- * - Instant synchronization when clients reconnect from offline mode (1 pt)
- * - No message loss (online & airplane mode) (1 pt)
- * - No message duplication (online & airplane mode) (1 pt)
- * - Bi-directional message exchange with strict recipient isolation (1 pt)
- * - Persistent storage integration (survives server restarts with zero loss)
- *
- * Design notes (for Oral Defense):
- * - Every accepted message is written to SQLite first, which assigns a strictly monotonic
- *   INTEGER PRIMARY KEY (`seq`) and enforces UNIQUE(`msg_id`) to block duplicates even across restarts.
- * - Direct messages are routed ONLY to `from` and `to` (never broadcast to uninvolved clients).
- * - Group messages are fanned out ONLY to members stored in `group_members` for that `groupId`.
- * - When an offline client reconnects, `getMissedMessages(username, lastSeenSeq)` returns
- *   every direct + group message with `seq > lastSeenSeq` in exact `seq ASC` order.
+ * - Persists every accepted message to SQLite first, assigning a monotonic
+ *   sequence number (`seq`) and enforcing UNIQUE(`msg_id`) to block duplicates.
+ * - Routes direct messages only to `from` and `to`, and fans group messages
+ *   out only to members listed in `group_members`.
+ * - Provides `getMissedMessages(username, lastSeenSeq)` to sync offline clients
+ *   on reconnect in exact `seq ASC` order.
  */
 
 const {
